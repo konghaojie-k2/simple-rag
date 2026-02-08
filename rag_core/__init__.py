@@ -27,8 +27,8 @@ RAG Core SDK - 核心RAG功能库
 """
 
 from .config.models import RAGConfig, RAGResponse, Document
-from .pipeline.supabase_rag import SupabaseRAG
-from .config.supabase_config import SupabaseConfig
+from .pipeline.sqlite_rag import SQLiteVecRAG
+from .config.sqlite_config import SQLiteConfig
 
 __version__ = "0.1.0"
-__all__ = ["RAGConfig", "RAGResponse", "Document", "SupabaseRAG", "SupabaseConfig"]
+__all__ = ["RAGConfig", "RAGResponse", "Document", "SQLiteVecRAG", "SQLiteConfig"]

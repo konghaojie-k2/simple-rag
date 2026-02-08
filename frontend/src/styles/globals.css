@@ -1,263 +1,259 @@
-body {
-  margin: 0;
-  padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen,
-    Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
-  background-color: #f5f5f5;
+/**
+ * RAG Knowledge Management System - Global Styles
+ * 精致的学术研究美学
+ */
+
+/* ==================== 字体引入 ==================== */
+@import url('https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400;500;600;700&family=Source+Sans+Pro:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@300;400;500;700&family=Noto+Serif+SC:wght@400;500;600;700&display=swap');
+
+/* ==================== CSS 变量 ==================== */
+:root {
+  /* 主色调 */
+  --color-primary: #2D3748;
+  --color-primary-light: #4A5568;
+  --color-primary-dark: #1A202C;
+
+  /* 强调色 */
+  --color-accent: #D69E2E;
+  --color-accent-light: #ECC94B;
+  --color-accent-dark: #B7791F;
+
+  /* 成功色 */
+  --color-success: #38B2AC;
+  --color-success-light: #4FD1C5;
+
+  /* 背景色 */
+  --bg-primary: #FDFBF7;
+  --bg-card: #FFFFFF;
+  --bg-overlay: rgba(255, 255, 255, 0.95);
+
+  /* 文字色 */
+  --text-primary: #1A202C;
+  --text-secondary: #4A5568;
+  --text-tertiary: #718096;
+
+  /* 分割线 */
+  --border-color: #E2E8F0;
+
+  /* 阴影 */
+  --shadow-light: 0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
+  --shadow-medium: 0 4px 6px rgba(0, 0, 0, 0.05), 0 2px 4px rgba(0, 0, 0, 0.03);
+  --shadow-heavy: 0 10px 25px rgba(0, 0, 0, 0.08), 0 6px 10px rgba(0, 0, 0, 0.04);
 }
 
-.container {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 20px;
-}
-
-.header {
-  text-align: center;
-  margin-bottom: 30px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  padding: 30px;
-  border-radius: 10px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
-}
-
-.header h1 {
-  margin: 0 0 10px 0;
-  font-size: 2.5rem;
-}
-
-.header p {
-  margin: 0;
-  font-size: 1.2rem;
-  opacity: 0.9;
-}
-
-.card {
-  background: white;
-  border-radius: 10px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-  padding: 25px;
-  margin-bottom: 25px;
-  transition: box-shadow 0.3s ease;
-}
-
-.card:hover {
-  box-shadow: 0 5px 20px rgba(0, 0, 0, 0.15);
-}
-
-.card h2 {
-  margin-top: 0;
-  color: #333;
-  border-bottom: 2px solid #f0f0f0;
-  padding-bottom: 10px;
-}
-
-.form-group {
-  margin-bottom: 20px;
-}
-
-.form-group label {
-  display: block;
-  margin-bottom: 8px;
-  font-weight: 600;
-  color: #555;
-}
-
-.form-group input,
-.form-group textarea {
-  width: 100%;
-  padding: 12px;
-  border: 1px solid #ddd;
-  border-radius: 6px;
-  font-size: 16px;
-  transition: border-color 0.3s ease;
+/* ==================== 基础重置 ==================== */
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
-.form-group input:focus,
-.form-group textarea:focus {
-  outline: none;
-  border-color: #667eea;
-  box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.2);
-}
-
-.button {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  border: none;
-  padding: 12px 24px;
-  border-radius: 6px;
-  cursor: pointer;
+html {
   font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: 'Source Sans Pro', 'Noto Sans SC', system-ui, sans-serif;
+  font-weight: 400;
+  line-height: 1.7;
+  color: var(--text-primary);
+  background-color: var(--bg-primary);
+  overflow-x: hidden;
+}
+
+/* ==================== 标题样式 ==================== */
+h1, h2, h3, h4, h5, h6 {
+  font-family: 'Crimson Pro', 'Noto Serif SC', Georgia, serif;
   font-weight: 600;
-  transition: all 0.3s ease;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-}
-
-.button:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
-}
-
-.button:disabled {
-  background: #ccc;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
-}
-
-.result {
-  margin-top: 25px;
-  padding: 20px;
-  background: linear-gradient(135deg, #f0f8ff 0%, #e6f7ff 100%);
-  border-radius: 8px;
-  border-left: 4px solid #667eea;
-}
-
-.result h3 {
+  line-height: 1.3;
+  color: var(--text-primary);
   margin-top: 0;
-  color: #333;
 }
 
-.sources {
-  margin-top: 25px;
-  padding: 20px;
-  background-color: #f9f9f9;
-  border-radius: 8px;
-  border-left: 4px solid #764ba2;
+h1 { font-size: 2.5rem; letter-spacing: -0.02em; }
+h2 { font-size: 2rem; letter-spacing: -0.015em; }
+h3 { font-size: 1.5rem; }
+h4 { font-size: 1.25rem; }
+h5 { font-size: 1.125rem; }
+h6 { font-size: 1rem; }
+
+/* ==================== 链接样式 ==================== */
+a {
+  color: var(--color-primary);
+  text-decoration: none;
+  transition: color 0.2s ease;
 }
 
-.sources h3 {
-  margin-top: 0;
-  color: #333;
+a:hover {
+  color: var(--color-accent);
 }
 
-.source-item {
-  margin-bottom: 15px;
-  padding: 15px;
-  background-color: white;
-  border-radius: 6px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+/* ==================== 滚动条样式 ==================== */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
 }
 
-.source-item:last-child {
-  margin-bottom: 0;
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
-.source-item p {
-  margin: 5px 0;
-}
-
-.source-item strong {
-  color: #555;
-}
-
-/* 文档管理样式 */
-.document-manager {
-  margin-top: 30px;
-}
-
-.document-manager h3 {
-  color: #333;
-  border-bottom: 2px solid #f0f0f0;
-  padding-bottom: 10px;
-}
-
-.document-list {
-  display: grid;
-  gap: 15px;
-  margin: 15px 0;
-}
-
-.document-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 15px;
-  border: 1px solid #eee;
-  border-radius: 8px;
-  background-color: #fafafa;
-}
-
-.document-info h4 {
-  margin: 0 0 5px 0;
-  color: #333;
-}
-
-.document-info p {
-  margin: 5px 0;
-  color: #666;
-  font-size: 0.9rem;
-}
-
-.document-info .error {
-  color: #e74c3c;
-}
-
-.document-actions .delete-button {
-  background-color: #e74c3c;
-  color: white;
-  border: none;
-  padding: 8px 16px;
+::-webkit-scrollbar-thumb {
+  background: var(--text-tertiary);
   border-radius: 4px;
-  cursor: pointer;
-  font-size: 14px;
+  transition: background 0.2s ease;
 }
 
-.document-actions .delete-button:hover:not(:disabled) {
-  background-color: #c0392b;
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
 }
 
-.document-actions .delete-button:disabled {
-  background-color: #95a5a6;
-  cursor: not-allowed;
+/* ==================== 选择文本样式 ==================== */
+::selection {
+  background: rgba(214, 158, 46, 0.2);
+  color: inherit;
 }
 
-.refresh-button {
-  background-color: #3498db;
-  color: white;
-  border: none;
-  padding: 10px 20px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 14px;
+::-moz-selection {
+  background: rgba(214, 158, 46, 0.2);
+  color: inherit;
 }
 
-.refresh-button:hover {
-  background-color: #2980b9;
+/* ==================== 焦点样式 ==================== */
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
-.loading {
-  text-align: center;
-  padding: 20px;
-  color: #666;
+/* ==================== 动画关键帧 ==================== */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
-/* 进度条样式 */
-.progress {
-  margin-top: 20px;
+@keyframes slideInUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.progress-info {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 5px;
-  font-size: 14px;
-  color: #555;
+@keyframes slideInDown {
+  from {
+    opacity: 0;
+    transform: translateY(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.progress-bar {
-  width: 100%;
-  height: 10px;
-  background-color: #f0f0f0;
-  border-radius: 5px;
-  overflow: hidden;
+@keyframes scaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
-.progress-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #667eea, #764ba2);
-  border-radius: 5px;
-  transition: width 0.3s ease;
+@keyframes breathe {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.05);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+/* ==================== 工具类 ==================== */
+.animate-fadeIn {
+  animation: fadeIn 0.4s ease-out;
+}
+
+.animate-slideInUp {
+  animation: slideInUp 0.4s ease-out;
+}
+
+.animate-scaleIn {
+  animation: scaleIn 0.3s ease-out;
+}
+
+/* ==================== 玻璃态效果 ==================== */
+.glass {
+  background: var(--bg-overlay);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+/* ==================== 文本渐变 ==================== */
+.text-gradient {
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ==================== 代码样式 ==================== */
+code,
+pre {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+}
+
+code {
+  background: rgba(45, 55, 72, 0.06);
+  padding: 0.2em 0.4em;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+
+pre {
+  background: rgba(45, 55, 72, 0.03);
+  padding: 1rem;
+  border-radius: 8px;
+  overflow-x: auto;
+  border: 1px solid var(--border-color);
+}
+
+pre code {
+  background: none;
+  padding: 0;
+}
+
+/* ==================== 响应式工具 ==================== */
+@media (max-width: 768px) {
+  html {
+    font-size: 14px;
+  }
+
+  h1 { font-size: 2rem; }
+  h2 { font-size: 1.5rem; }
+  h3 { font-size: 1.25rem; }
 }

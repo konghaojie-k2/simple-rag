@@ -1,6 +1,5 @@
 """
-知识管理API服务器 - 基于Supabase的RAG系统
-参考WeKnora项目的分块管理API设计
+知识管理API服务器 - 基于SQLite的RAG系统
 """
 
 import os
@@ -27,8 +26,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 # 导入RAG Core SDK
 from rag_core import RAGConfig, Document
-from rag_core.config.supabase_config import SupabaseConfig
-from rag_core.pipeline.supabase_rag import SupabaseRAG
+from rag_core.config.sqlite_config import SQLiteConfig
+from rag_core.pipeline.sqlite_rag import SQLiteVecRAG
 from rag_core.utils.logger import setup_logger
 
 # 加载环境变量
@@ -43,7 +42,7 @@ logger = setup_logger(
 # 创建FastAPI应用
 app = FastAPI(
     title="知识管理API",
-    description="基于Supabase的知识管理和RAG系统API",
+    description="基于SQLite sqlite-vec的知识管理和RAG系统API",
     version="1.0.0",
     docs_url="/docs",
     redoc_url="/redoc"
@@ -59,10 +58,10 @@ app.add_middleware(
 )
 
 # 全局变量
-rag_instance: Optional[SupabaseRAG] = None
+rag_instance = None
 progress_storage: Dict[str, Dict[str, Any]] = {}
-# 知识库实例缓存
-rag_instances_cache: Dict[str, SupabaseRAG] = {}
+# 知识库实例缓存（SQLiteVecRAG）
+rag_instances_cache: Dict[str, SQLiteVecRAG] = {}
 
 
 # Pydantic模型定义
@@ -113,6 +112,12 @@ class KnowledgeBase(BaseModel):
     updated_at: Optional[datetime] = None
 
 
+class CreateKnowledgeBaseRequest(BaseModel):
+    """创建知识库请求模型"""
+    name: str
+    description: Optional[str] = None
+
+
 class QueryRequest(BaseModel):
     """查询请求模型"""
     question: str = Field(..., description="用户问题")
@@ -152,6 +157,7 @@ class ChunkSearchResponse(BaseModel):
 class DocumentUploadResponse(BaseModel):
     """文档上传响应"""
     task_id: str
+    file_id: Optional[str] = None
     message: str
     filename: str
 
@@ -174,6 +180,8 @@ class ConfigRequest(BaseModel):
     embedding_model: Optional[str] = None
     base_url: Optional[str] = None
     api_key: Optional[str] = None
+    embedding_base_url: Optional[str] = None
+    embedding_api_key: Optional[str] = None
     chunk_size: Optional[int] = None
     chunk_overlap: Optional[int] = None
     top_k: Optional[int] = None
@@ -185,11 +193,22 @@ class ConfigRequest(BaseModel):
 
 def get_rag_config() -> RAGConfig:
     """从环境变量创建RAG配置"""
+    # 聊天模型配置（使用 Moonshot AI 或其他 API）
+    chat_base_url = os.getenv("OPENAI_API_BASE", os.getenv("MOONSHOT_BASE_URL", "https://api.moonshot.cn/v1"))
+    chat_api_key = os.getenv("OPENAI_API_KEY", os.getenv("MOONSHOT_API_KEY", "your-api-key"))
+
+    # Embedding 模型配置（使用 Ollama 本地服务）
+    ollama_base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+    embedding_base_url = os.getenv("EMBEDDING_BASE_URL", ollama_base)
+    embedding_api_key = os.getenv("EMBEDDING_API_KEY", "ollama")
+
     return RAGConfig(
-        chat_model=os.getenv("DEFAULT_CHAT_MODEL", "qwen3-30b-a3b-2507"),
-        embedding_model=os.getenv("DEFAULT_EMBEDDING_MODEL", "text-embedding-v2"),
-        base_url=os.getenv("OPENAI_API_BASE", "http://localhost:8000/v1"),
-        api_key=os.getenv("OPENAI_API_KEY", "your-api-key"),
+        chat_model=os.getenv("DEFAULT_CHAT_MODEL", "kimi-k2.5"),
+        embedding_model=os.getenv("DEFAULT_EMBEDDING_MODEL", "qwen3-embedding:4b"),
+        base_url=chat_base_url,
+        api_key=chat_api_key,
+        embedding_base_url=embedding_base_url,
+        embedding_api_key=embedding_api_key,
         vector_store_path=os.getenv("VECTOR_STORE_PATH", "./vector_store"),
         chunk_size=int(os.getenv("CHUNK_SIZE", "1000")),
         chunk_overlap=int(os.getenv("CHUNK_OVERLAP", "200")),
@@ -202,31 +221,34 @@ def get_rag_config() -> RAGConfig:
     )
 
 
-def get_supabase_config() -> SupabaseConfig:
-    """从环境变量创建Supabase配置"""
-    return SupabaseConfig.from_env(os.environ)
+def get_sqlite_config() -> SQLiteConfig:
+    """从环境变量创建SQLite配置"""
+    return SQLiteConfig.from_env(os.environ)
 
 
-def get_rag_instance(knowledge_base: str = "default") -> SupabaseRAG:
+def get_rag_instance(knowledge_base: str = "default") -> SQLiteVecRAG:
     """获取RAG实例（支持多知识库，带缓存）"""
     global rag_instances_cache
-    
+
     # 检查缓存中是否已有该知识库的实例
     if knowledge_base in rag_instances_cache:
         logger.info(f"使用缓存的RAG实例 - 知识库: {knowledge_base}")
         return rag_instances_cache[knowledge_base]
-    
-    # 为每个知识库创建独立的配置
+
     config = get_rag_config()
-    supabase_config = get_supabase_config()
-    supabase_config.collection_name = knowledge_base  # 设置知识库名称
-    
-    # 创建新实例并缓存
+
     try:
-        instance = SupabaseRAG(config, supabase_config)
+        # 使用SQLite模式
+        sqlite_config = get_sqlite_config()
+        sqlite_config.collection_name = knowledge_base
+        sqlite_config.knowledge_base_name = knowledge_base
+
+        instance = SQLiteVecRAG(config, sqlite_config)
+        logger.info(f"创建并缓存新的SQLite RAG实例 - 知识库: {knowledge_base}")
+
         rag_instances_cache[knowledge_base] = instance
-        logger.info(f"创建并缓存新的RAG实例 - 知识库: {knowledge_base}, Bucket: {supabase_config.bucket_name}")
         return instance
+
     except Exception as e:
         logger.error(f"创建RAG实例失败 - 知识库: {knowledge_base}, 错误: {str(e)}")
         raise
@@ -234,51 +256,23 @@ def get_rag_instance(knowledge_base: str = "default") -> SupabaseRAG:
 
 def update_task_progress(task_id: str, status: str, progress: float, message: str,
                         result: Any = None, error: str = None):
-    """更新任务进度（存储到数据库）"""
-    try:
-        rag = get_rag_instance()
-        now = datetime.now()
-        
-        # 检查任务是否已存在
-        existing_task = rag.supabase.table("task_status")\
-            .select("created_at")\
-            .eq("task_id", task_id)\
-            .execute()
-        
-        created_at = existing_task.data[0]["created_at"] if existing_task.data else now.isoformat()
-        
-        # 更新或插入任务状态到数据库
-        task_data = {
-            "task_id": task_id,
-            "status": status,
-            "progress": progress,
-            "message": message,
-            "result": result,
-            "error": error,
-            "created_at": created_at,
-            "updated_at": now.isoformat()
-        }
-        
-        # 使用 upsert 时指定冲突字段
-        rag.supabase.table("task_status").upsert(task_data, on_conflict="task_id").execute()
-        
-        # 同时保留内存存储作为缓存（可选，用于快速查询）
-        progress_storage[task_id] = task_data
-        
-    except Exception as e:
-        logger.error(f"更新任务进度失败: {str(e)}")
-        # 降级到内存存储
-        now = datetime.now()
-        progress_storage[task_id] = {
-            "task_id": task_id,
-            "status": status,
-            "progress": progress,
-            "message": message,
-            "result": result,
-            "error": error,
-            "created_at": progress_storage.get(task_id, {}).get("created_at", now),
-            "updated_at": now
-        }
+    """更新任务进度（存储到内存）"""
+    now = datetime.now()
+
+    # 构建任务数据
+    task_data = {
+        "task_id": task_id,
+        "status": status,
+        "progress": progress,
+        "message": message,
+        "result": result,
+        "error": error,
+        "created_at": progress_storage.get(task_id, {}).get("created_at", now.isoformat()),
+        "updated_at": now.isoformat()
+    }
+
+    # 更新内存存储
+    progress_storage[task_id] = task_data
 
 
 # 异步任务处理函数
@@ -320,16 +314,17 @@ async def process_file_upload(task_id: str, file_content: bytes, filename: str, 
         update_task_progress(task_id, "processing", 0.1, "开始上传文件...")
 
         rag = get_rag_instance(knowledge_base)
-        
+
         update_task_progress(task_id, "processing", 0.5, "保存原始文件...")
-        
-        # 只保存原始文件，不分块
-        success = rag.store_raw_file_only(file_content, filename)
-        
-        if success:
+
+        # 只保存原始文件，不分块，获取file_id
+        file_id = rag.store_raw_file_only(file_content, filename)
+
+        if file_id:
             update_task_progress(
                 task_id, "completed", 1.0, "文件上传完成",
                 result={
+                    "file_id": file_id,
                     "filename": filename,
                     "knowledge_base": knowledge_base,
                     "file_size": len(file_content)
@@ -373,7 +368,7 @@ async def root():
     return {
         "message": "知识管理API",
         "version": "1.0.0",
-        "description": "基于Supabase的知识管理和RAG系统API"
+        "description": "基于SQLite的知识管理和RAG系统API"
     }
 
 
@@ -382,39 +377,33 @@ async def health_check():
     """三层架构健康检查"""
     try:
         rag = get_rag_instance()
-        
-        # 获取知识库统计
-        kb_response = rag.supabase.table("knowledge_bases").select("*").execute()
-        knowledge_bases = kb_response.data
-        
-        # 获取文件统计
-        files_response = rag.supabase.table("document_files").select("id", count="exact").execute()
-        total_files = files_response.count or 0
-        
-        # 获取分块统计
+
+        # 获取当前知识库的分块统计
         chunk_count = rag.get_chunk_count()
-        
-        # 获取任务统计
-        tasks_response = rag.supabase.table("task_status").select("status", count="exact").execute()
-        total_tasks = tasks_response.count or 0
-        
-        # 按知识库统计
-        kb_stats = []
-        for kb in knowledge_bases:
-            kb_stats.append({
-                "name": kb["name"],
-                "description": kb["description"],
-                "file_count": kb["document_count"],  # 数据库字段映射
-                "chunk_count": kb["chunk_count"],
-                "created_at": kb["created_at"]
-            })
-        
+
+        # 获取文件列表
+        files_info = rag.get_files_info()
+        total_files = len(files_info)
+
+        # 获取任务统计（从内存）
+        total_tasks = len(progress_storage)
+
+        # 知识库信息从配置获取
+        kb_stats = [{
+            "name": rag.sqlite_config.collection_name,
+            "description": f"知识库 {rag.sqlite_config.collection_name}",
+            "file_count": total_files,
+            "chunk_count": chunk_count,
+            "created_at": datetime.now().isoformat()
+        }]
+
         return {
             "status": "healthy",
+            "mode": "SQLite",
             "timestamp": datetime.now().isoformat(),
             "system_stats": {
                 "knowledge_bases": {
-                    "total": len(knowledge_bases),
+                    "total": 1,
                     "details": kb_stats
                 },
                 "files": {
@@ -428,7 +417,7 @@ async def health_check():
                 }
             },
             "summary": {
-                "knowledge_bases_count": len(knowledge_bases),
+                "knowledge_bases_count": 1,
                 "files_count": total_files,
                 "chunks_count": chunk_count,
                 "tasks_count": total_tasks
@@ -446,21 +435,20 @@ async def list_knowledge_bases():
     """获取知识库列表"""
     try:
         rag = get_rag_instance()
-        response = rag.supabase.table("knowledge_bases").select("*").order("created_at", desc=True).execute()
-        
-        knowledge_bases = []
-        for kb_data in response.data:
-            kb = KnowledgeBase(
-                name=kb_data["name"],
-                description=kb_data["description"],
-                file_count=kb_data["document_count"],  # 数据库字段映射
-                chunk_count=kb_data["chunk_count"],
-                created_at=datetime.fromisoformat(kb_data["created_at"].replace("Z", "+00:00")),
-                updated_at=datetime.fromisoformat(kb_data["updated_at"].replace("Z", "+00:00"))
-            )
-            knowledge_bases.append(kb)
-        
-        return knowledge_bases
+
+        # 返回当前知识库
+        files_info = rag.get_files_info()
+        chunk_count = rag.get_chunk_count()
+
+        kb = KnowledgeBase(
+            name=rag.sqlite_config.collection_name,
+            description=f"知识库 {rag.sqlite_config.collection_name}",
+            file_count=len(files_info),
+            chunk_count=chunk_count,
+            created_at=datetime.now(),
+            updated_at=datetime.now()
+        )
+        return [kb]
     except Exception as e:
         logger.error(f"获取知识库列表失败: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -470,20 +458,22 @@ async def list_knowledge_bases():
 async def get_knowledge_base_info(kb_name: str):
     """获取单个知识库详细信息"""
     try:
-        rag = get_rag_instance()
-        response = rag.supabase.table("knowledge_bases").select("*").eq("name", kb_name).execute()
-        
-        if not response.data:
+        rag = get_rag_instance(kb_name)
+
+        # 检查知识库名称是否匹配
+        if rag.sqlite_config.collection_name != kb_name:
             raise HTTPException(status_code=404, detail="知识库不存在")
-        
-        kb_data = response.data[0]
+
+        files_info = rag.get_files_info()
+        chunk_count = rag.get_chunk_count()
+
         return KnowledgeBase(
-            name=kb_data["name"],
-            description=kb_data["description"],
-            file_count=kb_data["document_count"],  # 数据库字段映射
-            chunk_count=kb_data["chunk_count"],
-            created_at=datetime.fromisoformat(kb_data["created_at"].replace("Z", "+00:00")),
-            updated_at=datetime.fromisoformat(kb_data["updated_at"].replace("Z", "+00:00"))
+            name=kb_name,
+            description=f"知识库 {kb_name}",
+            file_count=len(files_info),
+            chunk_count=chunk_count,
+            created_at=datetime.now(),
+            updated_at=datetime.now()
         )
     except HTTPException:
         raise
@@ -492,26 +482,29 @@ async def get_knowledge_base_info(kb_name: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/knowledge-bases")
+@app.post("/api/v1/knowledge-bases", status_code=201)
 async def create_knowledge_base(
-    request: Request,
-    name: str = Form(...), 
-    description: str = Form("")
+    request: CreateKnowledgeBaseRequest
 ):
     """创建新知识库"""
     try:
-        rag = get_rag_instance()
-        kb_data = {
-            "name": name,
-            "description": description,
-            "document_count": 0,  # 数据库字段保持不变
-            "chunk_count": 0
-        }
-        response = rag.supabase.table("knowledge_bases").insert(kb_data).execute()
-        return {"message": f"知识库 '{name}' 创建成功", "data": response.data[0]}
+        name = request.name
+        description = request.description or ""
+
+        # 创建新的 RAG 实例（知识库通过 collection_name 区分）
+        sqlite_config = get_sqlite_config()
+        sqlite_config.collection_name = name
+        sqlite_config.knowledge_base_name = name
+
+        config = get_rag_config()
+        rag = SQLiteVecRAG(config, sqlite_config)
+        rag_instances_cache[name] = rag
+
+        logger.info(f"知识库 '{name}' 创建成功")
+        return {"message": f"知识库 '{name}' 创建成功", "data": {"name": name, "description": description}}
     except Exception as e:
         logger.error(f"创建知识库失败: {str(e)}")
-        if "duplicate key value" in str(e):
+        if "duplicate key value" in str(e) or "UNIQUE constraint" in str(e):
             raise HTTPException(status_code=400, detail="知识库名称已存在")
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -520,19 +513,19 @@ async def create_knowledge_base(
 async def delete_knowledge_base(kb_name: str):
     """删除整个知识库（包括所有文件和分块）"""
     try:
-        rag = get_rag_instance()
-        
-        # 检查知识库是否存在
-        kb_response = rag.supabase.table("knowledge_bases").select("*").eq("name", kb_name).execute()
-        if not kb_response.data:
+        rag = get_rag_instance(kb_name)
+
+        # 检查知识库名称是否匹配
+        if rag.sqlite_config.collection_name != kb_name:
             raise HTTPException(status_code=404, detail="知识库不存在")
-        
+
         # 删除该知识库下的所有内容
         result = rag.clear_knowledge_base(kb_name)
-        
+
         if result:
-            # 删除知识库记录
-            rag.supabase.table("knowledge_bases").delete().eq("name", kb_name).execute()
+            # 从缓存中移除
+            if kb_name in rag_instances_cache:
+                del rag_instances_cache[kb_name]
             return {"message": f"知识库 '{kb_name}' 及其所有内容已删除"}
         else:
             raise HTTPException(status_code=500, detail="删除知识库失败")
@@ -705,26 +698,19 @@ async def upload_file(
         if len(file_content) == 0:
             raise HTTPException(status_code=400, detail="文件内容为空")
         
-        # 生成任务ID
-        task_id = str(uuid.uuid4())
-        
-        # 初始化进度
-        update_task_progress(task_id, "pending", 0.0, "文件上传任务已创建")
-        
-        # 添加后台任务
-        background_tasks.add_task(
-            process_file_upload, 
-            task_id, 
-            file_content, 
-            file.filename, 
-            kb_name
-        )
-        
-        logger.info(f"文件上传任务已创建: {file.filename}, task_id: {task_id}")
-        
+        # 同步保存文件，立即获取file_id
+        rag = get_rag_instance(kb_name)
+        file_id = rag.store_raw_file_only(file_content, file.filename)
+
+        if not file_id:
+            raise HTTPException(status_code=500, detail="文件保存失败")
+
+        logger.info(f"文件上传成功: {file.filename}, file_id: {file_id}")
+
         return DocumentUploadResponse(
-            task_id=task_id,
-            message="文件上传任务已创建",
+            task_id="",  # 不需要task_id，因为是同步处理
+            file_id=file_id,
+            message="文件上传成功",
             filename=file.filename
         )
     
@@ -740,18 +726,18 @@ async def download_file(file_id: str, knowledge_base: str = Query("default", des
         from urllib.parse import quote
 
         rag = get_rag_instance(knowledge_base)
-        
+
         # 直接获取文件内容
         file_result = rag.get_file_content(file_id)
-        
+
         if not file_result:
             raise HTTPException(status_code=404, detail="文件不存在")
-        
+
         filename, content_type, file_content = file_result
-        
+
         # URL编码文件名以支持中文
         encoded_filename = quote(filename, safe='')
-        
+
         # 返回文件下载响应
         # 使用RFC 2231标准格式支持中文文件名
         return StreamingResponse(
@@ -762,7 +748,7 @@ async def download_file(file_id: str, knowledge_base: str = Query("default", des
                 "Content-Length": str(len(file_content))
             }
         )
-    
+
     except HTTPException:
         raise
     except Exception as e:
@@ -776,13 +762,13 @@ async def delete_chunks(chunk_metadata_id: str, knowledge_base: str = Query("def
     try:
         rag = get_rag_instance(knowledge_base)
         success = rag.delete_chunks_only(chunk_metadata_id)
-        
+
         if success:
             logger.info(f"分块已删除: {chunk_metadata_id}")
             return {"message": f"分块 {chunk_metadata_id} 已删除，原始文件保留"}
         else:
             raise HTTPException(status_code=500, detail="删除失败")
-    
+
     except Exception as e:
         logger.error(f"删除分块失败: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -794,13 +780,36 @@ async def delete_file(file_id: str, knowledge_base: str = Query("default", descr
     try:
         rag = get_rag_instance(knowledge_base)
         success = rag.delete_file_and_chunks(file_id)
-        
+
         if success:
             logger.info(f"文件及其关联分块已删除: {file_id}")
             return {"message": f"文件 {file_id} 及其所有关联分块已删除"}
         else:
             raise HTTPException(status_code=500, detail="删除失败")
-    
+
+    except Exception as e:
+        logger.error(f"删除文件失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/v1/knowledge-bases/{kb_name}/files/{file_id}")
+async def delete_file_in_knowledge_base(kb_name: str, file_id: str):
+    """
+    删除指定知识库中的文件（前端兼容接口）
+
+    与 `/api/v1/files/{file_id}` 功能相同，但通过URL路径指定知识库名称
+    前端可以直接使用 DELETE /api/v1/knowledge-bases/{kbName}/files/{fileId}
+    """
+    try:
+        rag = get_rag_instance(kb_name)
+        success = rag.delete_file_and_chunks(file_id)
+
+        if success:
+            logger.info(f"文件及其关联分块已删除: {file_id} (知识库: {kb_name})")
+            return {"message": f"文件 {file_id} 及其所有关联分块已删除"}
+        else:
+            raise HTTPException(status_code=500, detail="删除失败")
+
     except Exception as e:
         logger.error(f"删除文件失败: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -821,6 +830,30 @@ async def clear_knowledge_base_content(kb_name: str):
     
     except Exception as e:
         logger.error(f"清空文档失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/knowledge-bases/{kb_name}/files/{file_id}/process")
+async def process_uploaded_file(kb_name: str, file_id: str):
+    """处理已上传的文件为分块"""
+    try:
+        rag = get_rag_instance(kb_name)
+
+        # 获取文件信息并处理为分块
+        success = rag.process_file_to_chunks(file_id)
+
+        if success:
+            logger.info(f"文件处理完成: {file_id}")
+            return {
+                "message": "文件处理完成",
+                "file_id": file_id,
+                "chunk_count": rag.get_file_chunk_count(file_id)
+            }
+        else:
+            raise HTTPException(status_code=500, detail="文件处理失败")
+
+    except Exception as e:
+        logger.error(f"处理文件失败: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -925,9 +958,9 @@ async def get_file_chunks(file_id: str, knowledge_base: str = Query("default", d
 async def query_knowledge_base(request: QueryRequest):
     """
     查询知识库（支持单知识库和跨知识库查询）
-    
+
     **使用方式：**
-    
+
     1. **单知识库查询**（默认）：
        ```json
        {
@@ -935,7 +968,7 @@ async def query_knowledge_base(request: QueryRequest):
          "knowledge_base": "default"
        }
        ```
-    
+
     2. **跨所有知识库查询**：
        ```json
        {
@@ -943,7 +976,7 @@ async def query_knowledge_base(request: QueryRequest):
          "knowledge_base": "all"
        }
        ```
-    
+
     3. **指定特定知识库**：
        ```json
        {
@@ -951,21 +984,21 @@ async def query_knowledge_base(request: QueryRequest):
          "knowledge_base": "tech_docs"
        }
        ```
-    
+
     **参数说明：**
-    - `knowledge_base`: 
+    - `knowledge_base`:
       - 指定具体名称：在该知识库中查询
       - 设为 "all"：跨所有知识库查询
       - 不指定：默认使用 "default" 知识库
     """
     try:
         start_time = time.time()
-        
+
         # 判断是单知识库查询还是跨知识库查询
         if request.knowledge_base and request.knowledge_base != "all":
             # 单知识库查询
             rag = get_rag_instance(request.knowledge_base)
-            
+
             if rag.get_chunk_count() == 0:
                 return QueryResponse(
                     answer=f"知识库 '{request.knowledge_base}' 为空，请先上传文档。",
@@ -974,11 +1007,11 @@ async def query_knowledge_base(request: QueryRequest):
                     processing_time=time.time() - start_time,
                     knowledge_base=request.knowledge_base
                 )
-            
+
             # 在指定知识库中查询
             response = rag.query(request.question)
             logger.info(f"在知识库 '{request.knowledge_base}' 中查询完成: {request.question[:50]}...")
-            
+
             return QueryResponse(
                 answer=response.answer,
                 sources=response.sources,
@@ -986,15 +1019,14 @@ async def query_knowledge_base(request: QueryRequest):
                 processing_time=response.processing_time,
                 knowledge_base=request.knowledge_base
             )
-        
+
         else:
             # 跨所有知识库查询
             rag_default = get_rag_instance()
-            
-            # 获取所有知识库
-            kb_response = rag_default.supabase.table("knowledge_bases").select("name").execute()
-            knowledge_bases = [kb["name"] for kb in kb_response.data]
-            
+
+            # 获取所有知识库（SQLite模式下多知识库通过不同实例实现）
+            knowledge_bases = [rag_default.sqlite_config.collection_name]
+
             if not knowledge_bases:
                 return QueryResponse(
                     answer="系统中没有任何知识库，请先创建知识库并上传文档。",
@@ -1003,7 +1035,7 @@ async def query_knowledge_base(request: QueryRequest):
                     processing_time=time.time() - start_time,
                     knowledge_base="all"
                 )
-            
+
             # 在所有知识库中搜索相关文档
             all_sources = []
             for kb_name in knowledge_bases:
@@ -1021,7 +1053,7 @@ async def query_knowledge_base(request: QueryRequest):
                             all_sources.append(doc)
                 except Exception as e:
                     logger.warning(f"从知识库 '{kb_name}' 检索失败: {str(e)}")
-            
+
             if not all_sources:
                 return QueryResponse(
                     answer="所有知识库都为空，请先上传文档。",
@@ -1030,17 +1062,17 @@ async def query_knowledge_base(request: QueryRequest):
                     processing_time=time.time() - start_time,
                     knowledge_base="all"
                 )
-            
+
             # 使用第一个非空知识库的RAG实例生成答案
             # （因为LLM模型是共享的，可以用任何实例）
             rag = get_rag_instance(knowledge_bases[0])
-            
+
             # 构建上下文
             context = "\n\n".join([
                 f"[来自知识库: {doc.metadata.get('knowledge_base', 'unknown')}]\n{doc.page_content}"
                 for doc in all_sources[:10]  # 最多使用10个文档
             ])
-            
+
             # 生成答案
             prompt = f"""基于以下来自不同知识库的信息，回答用户的问题。
 
@@ -1050,9 +1082,9 @@ async def query_knowledge_base(request: QueryRequest):
 用户问题：{request.question}
 
 请提供详细的答案，并在答案中标注信息来自哪个知识库："""
-            
+
             answer = rag.chat_model.invoke(prompt).content
-            
+
             # 处理源文档信息
             sources = []
             for doc in all_sources[:5]:  # 返回前5个源文档
@@ -1062,10 +1094,10 @@ async def query_knowledge_base(request: QueryRequest):
                     "knowledge_base": doc.metadata.get("knowledge_base", "unknown")
                 }
                 sources.append(source_info)
-            
+
             processing_time = time.time() - start_time
             logger.info(f"跨知识库查询完成，搜索了 {len(knowledge_bases)} 个知识库: {request.question[:50]}...")
-            
+
             return QueryResponse(
                 answer=answer,
                 sources=sources,
@@ -1073,10 +1105,101 @@ async def query_knowledge_base(request: QueryRequest):
                 processing_time=processing_time,
                 knowledge_base="all"
             )
-    
+
     except Exception as e:
         logger.error(f"问答失败: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/knowledge-bases/{kb_name}/query", response_model=QueryResponse)
+async def query_knowledge_base_by_path(kb_name: str, request: QueryRequest):
+    """
+    通过路径查询指定知识库（前端兼容接口）
+
+    与 `/api/v1/query` 功能相同，但通过URL路径指定知识库名称
+    前端可以直接使用 POST /api/v1/knowledge-bases/{kbName}/query
+    """
+    # 将路径中的知识库名称设置到请求中
+    request.knowledge_base = kb_name
+    # 调用原有的查询函数
+    return await query_knowledge_base(request)
+
+
+@app.get("/api/v1/knowledge-bases/{kb_name}/query/stream")
+async def query_knowledge_base_stream(
+    kb_name: str,
+    question: str = Query(..., description="用户问题"),
+    top_k: int = Query(5, description="返回结果数量"),
+    threshold: float = Query(0.7, description="相似度阈值")
+):
+    """
+    流式查询知识库（使用SSE）
+
+    通过Server-Sent Events (SSE)实现流式响应
+    前端可以使用 EventSource 接收流式数据
+
+    **使用方式：**
+    GET /api/v1/knowledge-bases/{kbName}/query/stream?question=xxx&top_k=5
+
+    **响应格式（SSE事件）：**
+    - data: {"type": "thinking", "content": "正在搜索..."}
+    - data: {"type": "chunk", "content": "部分答案"}
+    - data: {"type": "sources", "sources": [...]}
+    - data: {"type": "done", "done": true}
+    """
+    async def generate_stream():
+        try:
+            import json
+
+            # 发送开始事件
+            yield f"data: {json.dumps({'type': 'start', 'message': '开始查询'}, ensure_ascii=False)}\n\n"
+
+            # 获取RAG实例
+            rag = get_rag_instance(kb_name)
+
+            if rag.get_chunk_count() == 0:
+                yield f"data: {json.dumps({'type': 'error', 'message': f'知识库 {kb_name} 为空'}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'done': True}, ensure_ascii=False)}\n\n"
+                return
+
+            # 发送搜索事件
+            yield f"data: {json.dumps({'type': 'searching', 'message': '正在搜索相关文档...'}, ensure_ascii=False)}\n\n"
+
+            # 执行查询
+            start_time = time.time()
+            response = rag.query(question)
+            processing_time = time.time() - start_time
+
+            # 模拟流式输出：将答案分段发送
+            answer = response.answer
+            chunk_size = 50  # 每次发送50个字符
+
+            for i in range(0, len(answer), chunk_size):
+                chunk = answer[i:i + chunk_size]
+                yield f"data: {json.dumps({'type': 'chunk', 'content': chunk}, ensure_ascii=False)}\n\n"
+                # 添加小延迟模拟流式效果
+                await asyncio.sleep(0.05)
+
+            # 发送源文档信息
+            yield f"data: {json.dumps({'type': 'sources', 'sources': response.sources}, ensure_ascii=False)}\n\n"
+
+            # 发送完成事件
+            yield f"data: {json.dumps({'type': 'done', 'done': True, 'processing_time': processing_time, 'knowledge_base': kb_name}, ensure_ascii=False)}\n\n"
+
+        except Exception as e:
+            logger.error(f"流式查询失败: {str(e)}")
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'done': True}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        generate_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
 
 
 # 任务管理API
@@ -1085,27 +1208,18 @@ async def query_knowledge_base(request: QueryRequest):
 async def get_task_status(task_id: str):
     """获取任务状态"""
     try:
-        rag = get_rag_instance()
-        
-        # 优先从数据库查询
-        response = rag.supabase.table("task_status")\
-            .select("*")\
-            .eq("task_id", task_id)\
-            .execute()
-        
-        if response.data:
-            task_data = response.data[0]
-            # 转换时间格式
-            task_data["created_at"] = datetime.fromisoformat(task_data["created_at"].replace("Z", "+00:00"))
-            task_data["updated_at"] = datetime.fromisoformat(task_data["updated_at"].replace("Z", "+00:00"))
-            return TaskStatus(**task_data)
-        
-        # 降级到内存查询
+        # 从内存查询
         if task_id in progress_storage:
-            return TaskStatus(**progress_storage[task_id])
-        
+            task_data = progress_storage[task_id].copy()
+            # 转换时间格式
+            if isinstance(task_data.get("created_at"), str):
+                task_data["created_at"] = datetime.fromisoformat(task_data["created_at"].replace("Z", "+00:00"))
+            if isinstance(task_data.get("updated_at"), str):
+                task_data["updated_at"] = datetime.fromisoformat(task_data["updated_at"].replace("Z", "+00:00"))
+            return TaskStatus(**task_data)
+
         raise HTTPException(status_code=404, detail="任务不存在")
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1116,33 +1230,40 @@ async def get_task_status(task_id: str):
         raise HTTPException(status_code=500, detail="查询任务状态失败")
 
 
+@app.get("/api/v1/progress/{task_id}", response_model=TaskStatus)
+async def get_task_progress(task_id: str):
+    """
+    获取任务进度（前端兼容接口）
+
+    与 `/api/v1/tasks/{task_id}` 功能相同，提供别名以兼容前端调用
+    前端可以直接使用 GET /api/v1/progress/{taskId}
+    """
+    return await get_task_status(task_id)
+
+
 @app.get("/api/v1/tasks", response_model=List[TaskStatus])
 async def list_tasks(limit: int = Query(10, description="返回数量限制")):
     """获取任务列表"""
     try:
-        rag = get_rag_instance()
-        
-        # 从数据库查询任务列表
-        response = rag.supabase.table("task_status")\
-            .select("*")\
-            .order("updated_at", desc=True)\
-            .limit(limit)\
-            .execute()
-        
-        tasks = []
-        for task_data in response.data:
+        # 从内存查询
+        tasks = list(progress_storage.values())
+        tasks.sort(key=lambda x: x.get("updated_at", datetime.now()), reverse=True)
+        result = []
+        for task in tasks[:limit]:
+            task_data = task.copy()
             # 转换时间格式
-            task_data["created_at"] = datetime.fromisoformat(task_data["created_at"].replace("Z", "+00:00"))
-            task_data["updated_at"] = datetime.fromisoformat(task_data["updated_at"].replace("Z", "+00:00"))
-            tasks.append(TaskStatus(**task_data))
-        
-        return tasks
-        
+            if isinstance(task_data.get("created_at"), str):
+                task_data["created_at"] = datetime.fromisoformat(task_data["created_at"].replace("Z", "+00:00"))
+            if isinstance(task_data.get("updated_at"), str):
+                task_data["updated_at"] = datetime.fromisoformat(task_data["updated_at"].replace("Z", "+00:00"))
+            result.append(TaskStatus(**task_data))
+        return result
+
     except Exception as e:
         logger.error(f"查询任务列表失败: {str(e)}")
         # 降级到内存查询
         tasks = list(progress_storage.values())
-        tasks.sort(key=lambda x: x["updated_at"], reverse=True)
+        tasks.sort(key=lambda x: x.get("updated_at", datetime.now()), reverse=True)
         return [TaskStatus(**task) for task in tasks[:limit]]
 
 
@@ -1150,28 +1271,28 @@ async def list_tasks(limit: int = Query(10, description="返回数量限制")):
 async def cleanup_old_tasks(days_old: int = Query(7, description="删除多少天前的任务")):
     """清理旧任务"""
     try:
-        rag = get_rag_instance()
-        
-        # 调用数据库清理函数
-        response = rag.supabase.rpc("cleanup_old_tasks", {"days_old": days_old}).execute()
-        deleted_count = response.data if response.data else 0
-        
-        # 同时清理内存中的旧任务
+        # 清理内存中的旧任务
         current_time = datetime.now()
-        old_task_ids = [
-            task_id for task_id, task_data in progress_storage.items()
-            if (current_time - task_data["updated_at"]).days >= days_old
-        ]
-        
+        old_task_ids = []
+        for task_id, task_data in progress_storage.items():
+            updated_at = task_data.get("updated_at")
+            if isinstance(updated_at, str):
+                updated_at = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+            elif not isinstance(updated_at, datetime):
+                continue
+
+            if (current_time - updated_at).days >= days_old:
+                old_task_ids.append(task_id)
+
         for task_id in old_task_ids:
             del progress_storage[task_id]
-        
+
         return {
-            "message": f"已清理 {deleted_count} 个旧任务",
-            "deleted_count": deleted_count,
+            "message": f"已清理 {len(old_task_ids)} 个旧任务",
+            "deleted_count": len(old_task_ids),
             "memory_cleaned": len(old_task_ids)
         }
-        
+
     except Exception as e:
         logger.error(f"清理旧任务失败: {str(e)}")
         raise HTTPException(status_code=500, detail=f"清理旧任务失败: {str(e)}")
@@ -1207,27 +1328,27 @@ async def update_config(request: ConfigRequest):
     """更新配置"""
     try:
         global rag_instance
-        
+
         # 获取当前配置
         current_config = get_rag_config()
-        
+
         # 更新配置
         config_dict = current_config.__dict__.copy()
-        
+
         for field, value in request.dict(exclude_unset=True).items():
             if value is not None:
                 config_dict[field] = value
-        
+
         new_config = RAGConfig(**config_dict)
-        
+
         # 创建新的RAG实例
-        supabase_config = get_supabase_config()
-        rag_instance = SupabaseRAG(new_config, supabase_config)
-        
+        sqlite_config = get_sqlite_config()
+        rag_instance = SQLiteVecRAG(new_config, sqlite_config)
+
         logger.info("配置已更新")
-        
+
         return {"message": "配置已更新", "config": config_dict}
-    
+
     except Exception as e:
         logger.error(f"更新配置失败: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -1237,267 +1358,80 @@ async def update_config(request: ConfigRequest):
 async def refresh_knowledge_base_stats():
     """手动刷新所有知识库统计数据"""
     try:
+        # 刷新当前知识库
         rag = get_rag_instance()
-        
-        # 获取所有知识库
-        kb_response = rag.supabase.table("knowledge_bases").select("name").execute()
-        
-        updated_count = 0
-        for kb_data in kb_response.data:
-            kb_name = kb_data["name"]
-            rag._update_knowledge_base_stats(kb_name)
-            updated_count += 1
-        
+        rag._update_knowledge_base_stats()
         return {
-            "message": f"已刷新 {updated_count} 个知识库的统计数据",
-            "updated_knowledge_bases": updated_count
+            "message": f"已刷新知识库 '{rag.sqlite_config.collection_name}' 的统计数据",
+            "updated_knowledge_bases": 1
         }
-        
+
     except Exception as e:
         logger.error(f"刷新统计数据失败: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/api/v1/admin/debug-embeddings")
-async def debug_embeddings():
-    """调试：查看embedding表的cmetadata内容"""
+@app.get("/api/v1/stats")
+async def get_system_stats():
+    """
+    获取系统统计信息（前端兼容接口）
+
+    返回系统的整体统计数据，包括知识库、文件、分块等信息
+    """
     try:
-        from sqlalchemy import create_engine, text
-        
-        supabase_config = get_supabase_config()
-        engine = create_engine(supabase_config.postgres_url)
-        
-        with engine.connect() as conn:
-            # 查看几条embedding记录的cmetadata
-            result = conn.execute(text("""
-                SELECT e.id, e.cmetadata, c.name as collection_name
-                FROM langchain_pg_embedding e
-                JOIN langchain_pg_collection c ON e.collection_id = c.uuid
-                LIMIT 5
-            """)).fetchall()
-            
-            embeddings = []
-            for row in result:
-                embeddings.append({
-                    "id": row[0],
-                    "cmetadata": row[1],
-                    "collection_name": row[2]
-                })
-        
-        engine.dispose()
-        return {"embeddings": embeddings}
-        
-    except Exception as e:
-        logger.error(f"调试embedding失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.get("/api/v1/admin/debug-collections")
-async def debug_collections():
-    """调试：查看所有collection和向量数据"""
-    try:
-        from sqlalchemy import create_engine, text
-        
-        supabase_config = get_supabase_config()
-        engine = create_engine(supabase_config.postgres_url)
-        
-        result = {}
-        
-        with engine.connect() as conn:
-            # 1. 查看所有collection
-            collections = conn.execute(text("""
-                SELECT name, cmetadata 
-                FROM langchain_pg_collection 
-                ORDER BY name
-            """)).fetchall()
-            
-            result["collections"] = [{"name": row[0], "metadata": row[1]} for row in collections]
-            
-            # 2. 查看每个collection的向量数量
-            collection_counts = {}
-            for collection in collections:
-                count = conn.execute(text("""
-                    SELECT COUNT(*) 
-                    FROM langchain_pg_embedding e
-                    WHERE e.collection_id = (
-                        SELECT uuid FROM langchain_pg_collection WHERE name = :name
-                    )
-                """), {"name": collection[0]}).scalar()
-                collection_counts[collection[0]] = count
-            
-            result["collection_counts"] = collection_counts
-            
-            # 3. 查看document_files表
-            files = conn.execute(text("""
-                SELECT id, filename, original_filename, collection_name, created_at 
-                FROM document_files 
-                ORDER BY created_at DESC
-            """)).fetchall()
-            
-            result["files"] = [{"id": str(row[0]), "filename": row[1], "original_filename": row[2], "collection_name": row[3], "created_at": str(row[4])} for row in files]
-            
-            # 4. 查看document_metadata表
-            metadata = conn.execute(text("""
-                SELECT id, file_id, filename, collection_name, chunk_count, created_at 
-                FROM document_metadata 
-                ORDER BY created_at DESC
-            """)).fetchall()
-            
-            result["metadata"] = [{"id": str(row[0]), "file_id": str(row[1]) if row[1] else None, "filename": row[2], "collection_name": row[3], "chunk_count": row[4], "created_at": str(row[5])} for row in metadata]
-        
-        engine.dispose()
-        return result
-        
-    except Exception as e:
-        logger.error(f"调试查询失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.post("/api/v1/admin/migrate-old-vectors")
-async def migrate_old_vectors():
-    """迁移旧的documents collection向量到对应的知识库collection"""
-    try:
-        from sqlalchemy import create_engine, text
-        import uuid
-        
-        supabase_config = get_supabase_config()
         rag = get_rag_instance()
-        engine = create_engine(supabase_config.postgres_url)
-        
-        with engine.connect() as conn:
-            # 1. 检查documents collection中的向量
-            result = conn.execute(text("""
-                SELECT COUNT(*) FROM langchain_pg_embedding e
-                JOIN langchain_pg_collection c ON e.collection_id = c.uuid
-                WHERE c.name = 'documents'
-            """))
-            old_vector_count = result.scalar()
-            
-            if old_vector_count == 0:
-                return {"message": "没有需要迁移的旧向量", "migrated_count": 0}
-            
-            # 2. 获取documents collection的UUID
-            old_collection_uuid = conn.execute(text("""
-                SELECT uuid FROM langchain_pg_collection WHERE name = 'documents'
-            """)).scalar()
-            
-            # 3. 获取或创建default collection的UUID  
-            default_collection_uuid = conn.execute(text("""
-                SELECT uuid FROM langchain_pg_collection WHERE name = 'default'
-            """)).scalar()
-            
-            if not default_collection_uuid:
-                # 创建default collection
-                conn.execute(text("""
-                    INSERT INTO langchain_pg_collection (name, cmetadata)
-                    VALUES ('default', '{}')
-                """))
-                default_collection_uuid = conn.execute(text("""
-                    SELECT uuid FROM langchain_pg_collection WHERE name = 'default'
-                """)).scalar()
-            
-            # 4. 将向量从documents迁移到default
-            conn.execute(text("""
-                UPDATE langchain_pg_embedding 
-                SET collection_id = :new_collection_id
-                WHERE collection_id = :old_collection_id
-            """), {
-                "new_collection_id": default_collection_uuid,
-                "old_collection_id": old_collection_uuid
-            })
-            
-            # 5. 为demo.pdf创建document_metadata记录
-            file_response = rag.supabase.from_("document_files")\
-                .select("*")\
-                .eq("filename", "demo.pdf")\
-                .eq("collection_name", "default")\
-                .execute()
-            
-            if file_response.data:
-                file_data = file_response.data[0]
-                metadata_data = {
-                    "id": str(uuid.uuid4()),
-                    "file_id": file_data["id"],
-                    "filename": "demo.pdf",
-                    "content_type": file_data.get("content_type", "application/pdf"),
-                    "size": file_data.get("file_size", 0),
-                    "chunk_count": old_vector_count,
-                    "collection_name": "default",
-                    "metadata": {}
-                }
-                
-                rag.supabase.table("document_metadata").insert(metadata_data).execute()
-            
-            conn.commit()
-        
-        engine.dispose()
-        
-        # 刷新知识库统计
-        rag._update_knowledge_base_stats()
-        
+
+        # 获取当前知识库的分块统计
+        chunk_count = rag.get_chunk_count()
+
+        # 获取文件列表
+        files_info = rag.get_files_info()
+        total_files = len(files_info)
+
+        # 计算总文件大小
+        total_file_size = sum(f.get("file_size", 0) for f in files_info)
+
+        # 获取任务统计（从内存）
+        total_tasks = len(progress_storage)
+        completed_tasks = sum(1 for t in progress_storage.values() if t.get("status") == "completed")
+        pending_tasks = sum(1 for t in progress_storage.values() if t.get("status") == "pending")
+        processing_tasks = sum(1 for t in progress_storage.values() if t.get("status") == "processing")
+
+        # 知识库信息
+        kb_stats = [{
+            "name": rag.sqlite_config.collection_name,
+            "description": f"知识库 {rag.sqlite_config.collection_name}",
+            "file_count": total_files,
+            "chunk_count": chunk_count,
+            "created_at": datetime.now().isoformat()
+        }]
+
         return {
-            "message": f"向量迁移完成",
-            "migrated_count": old_vector_count,
-            "from_collection": "documents",
-            "to_collection": "default"
+            "knowledge_bases": {
+                "total": 1,
+                "details": kb_stats
+            },
+            "files": {
+                "total": total_files,
+                "total_size": total_file_size
+            },
+            "chunks": {
+                "total": chunk_count
+            },
+            "tasks": {
+                "total": total_tasks,
+                "completed": completed_tasks,
+                "pending": pending_tasks,
+                "processing": processing_tasks
+            },
+            "timestamp": datetime.now().isoformat()
         }
-        
+
     except Exception as e:
-        logger.error(f"向量迁移失败: {str(e)}")
+        logger.error(f"获取统计信息失败: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/admin/fix-metadata-links")
-async def fix_metadata_links():
-    """修复document_metadata表中缺失的file_id关联"""
-    try:
-        supabase_config = get_supabase_config()
-        rag = get_rag_instance()
-        
-        fixed_count = 0
-        
-        # 获取所有file_id为NULL的metadata记录
-        null_metadata_response = rag.supabase.table("document_metadata")\
-            .select("id, filename, collection_name")\
-            .is_("file_id", "null")\
-            .execute()
-        
-        if not null_metadata_response.data:
-            return {"message": "没有需要修复的metadata关联", "fixed_count": 0}
-        
-        for meta_record in null_metadata_response.data:
-            filename = meta_record["filename"]
-            collection_name = meta_record["collection_name"]
-            
-            # 查找对应的document_files记录
-            file_response = rag.supabase.table("document_files")\
-                .select("id")\
-                .eq("filename", filename)\
-                .eq("collection_name", collection_name)\
-                .execute()
-            
-            if file_response.data:
-                file_id = file_response.data[0]["id"]
-                
-                # 更新metadata记录的file_id
-                update_response = rag.supabase.table("document_metadata")\
-                    .update({"file_id": file_id})\
-                    .eq("id", meta_record["id"])\
-                    .execute()
-                
-                if update_response.data:
-                    fixed_count += 1
-                    logger.info(f"修复metadata关联: {filename} -> {file_id}")
-        
-        return {
-            "message": f"metadata关联修复完成",
-            "total_null_records": len(null_metadata_response.data),
-            "fixed_count": fixed_count
-        }
-        
-    except Exception as e:
-        logger.error(f"修复metadata关联失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/api/v1/admin/clear-cache")
@@ -1531,85 +1465,6 @@ async def clear_rag_cache():
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/admin/fix-orphan-chunks")
-async def fix_orphan_chunks():
-    """修复孤儿分块：为已存在的分块创建缺失的document_metadata记录"""
-    try:
-        from sqlalchemy import create_engine, text
-        import uuid
-        
-        # 初始化配置
-        supabase_config = get_supabase_config()
-        rag = get_rag_instance()
-        engine = create_engine(supabase_config.postgres_url)
-        
-        fixed_count = 0
-        
-        # 获取所有文件
-        files_response = rag.supabase.from_("document_files").select("*").execute()
-        
-        for file_data in files_response.data:
-            filename = file_data["filename"]
-            collection_name = file_data["collection_name"] or "default"
-            file_id = file_data["id"]
-            
-            # 检查是否已有document_metadata记录
-            metadata_response = rag.supabase.table("document_metadata")\
-                .select("id")\
-                .eq("filename", filename)\
-                .eq("collection_name", collection_name)\
-                .execute()
-            
-            if metadata_response.data:
-                continue  # 已有记录，跳过
-            
-            # 查询该文件的实际分块数量
-            with engine.connect() as conn:
-                result = conn.execute(text("""
-                    SELECT COUNT(*)
-                    FROM langchain_pg_embedding e
-                    JOIN langchain_pg_collection c ON e.collection_id = c.uuid
-                    WHERE c.name = :collection_name
-                    AND e.cmetadata->>'source' LIKE :filename_pattern
-                """), {
-                    "collection_name": collection_name,
-                    "filename_pattern": f"%{filename}%"
-                })
-                chunk_count = result.scalar() or 0
-            
-            # 如果有分块但没有metadata记录，创建记录
-            if chunk_count > 0:
-                metadata_data = {
-                    "id": str(uuid.uuid4()),
-                    "file_id": file_id,
-                    "filename": filename,
-                    "content_type": file_data.get("content_type", "application/pdf"),
-                    "size": file_data.get("file_size", 0),
-                    "chunk_count": chunk_count,
-                    "collection_name": collection_name,
-                    "metadata": {}
-                }
-                
-                create_response = rag.supabase.table("document_metadata").insert(metadata_data).execute()
-                
-                if create_response.data:
-                    fixed_count += 1
-                    logger.info(f"为文件 {filename} 创建了document_metadata记录，分块数: {chunk_count}")
-        
-        engine.dispose()
-        
-        # 刷新知识库统计
-        rag._update_knowledge_base_stats()
-        
-        return {
-            "message": f"孤儿分块修复完成",
-            "total_files": len(files_response.data),
-            "fixed_count": fixed_count
-        }
-        
-    except Exception as e:
-        logger.error(f"修复孤儿分块失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 if __name__ == "__main__":

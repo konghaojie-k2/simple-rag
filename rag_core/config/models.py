@@ -8,27 +8,32 @@ from pathlib import Path
 @dataclass
 class RAGConfig:
     """RAG系统配置类"""
-    
+
     # 模型配置
     chat_model: str = "qwen3-30b-a3b-2507"
     embedding_model: str = "text-embedding-v2"
     base_url: str = "http://localhost:8000/v1"
     api_key: str = "your-api-key"
-    
+
+    # Embedding模型独立配置（用于混合模式）
+    # 如果设置，则使用独立的Embedding API，否则使用base_url/api_key
+    embedding_base_url: Optional[str] = None
+    embedding_api_key: Optional[str] = None
+
     # 检索配置
     chunk_size: int = 1000
     chunk_overlap: int = 200
     top_k: int = 5
-    
+
     # 向量库配置
     vector_store_type: str = "faiss"  # faiss, chroma, etc.
     vector_store_path: str = "./vector_store"
-    
+
     # 系统配置
     temperature: float = 0.7
     max_tokens: int = 2048
     timeout: int = 30
-    
+
     # 代理配置
     http_proxy: Optional[str] = None
     https_proxy: Optional[str] = None

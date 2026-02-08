@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__langchain__SearchDocsByLangChain",
+      "Bash(uv run python:*)",
+      "mcp__context7-mcp__resolve-library-id",
+      "mcp__context7-mcp__query-docs",
+      "WebSearch",
+      "Bash(if not exist \"C:\\\\CODE\\\\simple rag\\\\research\" mkdir \"C:\\\\CODE\\\\simple rag\\\\research\")",
+      "Bash(dir \"C:\\\\CODE\\\\simple rag\\\\frontend\" /B)",
+      "Bash(python3:*)",
+      "Bash(curl:*)",
+      "Bash(uv run -c \"import PyPDF2; pdf = open\\(''data/sample_docs/demo.pdf'', ''rb''\\); reader = PyPDF2.PdfReader\\(pdf\\); print\\(f''Total pages: {len\\(reader.pages\\)}''\\); [print\\(f''\\\\n--- Page {i} ---\\\\n{reader.pages[i].extract_text\\(\\)}''\\) for i in range\\(min\\(5, len\\(reader.pages\\)\\)\\)]\")",
+      "Bash(cd:*)",
+      "Bash(sqlite3:*)",
+      "Bash(dir:*)"
+    ]
+  }
+}

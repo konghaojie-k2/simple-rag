@@ -32,38 +32,44 @@ import { getKnowledgeBases } from '../services/api';
 
 export default function UploadPage() {
   const router = useRouter();
-  const { kb: kbName } = router.query;
-
+  
   const [knowledgeBases, setKnowledgeBases] = useState([]);
-  const [selectedKB, setSelectedKB] = useState(kbName || '');
+  const [selectedKB, setSelectedKB] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
   const [notification, setNotification] = useState({
     open: false,
     message: '',
     severity: 'success',
   });
 
+  // 等待路由准备好并加载数据
   useEffect(() => {
-    loadKnowledgeBases();
-  }, []);
-
-  useEffect(() => {
-    if (kbName) {
-      setSelectedKB(kbName);
-    }
-  }, [kbName]);
-
-  const loadKnowledgeBases = async () => {
-    try {
-      const data = await getKnowledgeBases();
-      setKnowledgeBases(data.knowledge_bases || data || []);
-      if (!kbName && (data.knowledge_bases || data)?.length > 0) {
-        const firstKB = data.knowledge_bases?.[0] || data?.[0];
-        setSelectedKB(firstKB?.name || '');
+    if (!router.isReady) return;
+    
+    const loadData = async () => {
+      setIsLoading(true);
+      try {
+        const data = await getKnowledgeBases();
+        const kbList = data.knowledge_bases || data || [];
+        setKnowledgeBases(kbList);
+        
+        // 优先使用 URL 参数中的知识库
+        const urlKB = router.query.kb;
+        if (urlKB && kbList.some(kb => kb.name === urlKB)) {
+          setSelectedKB(urlKB);
+        } else if (kbList.length > 0) {
+          // 否则默认选择第一个
+          setSelectedKB(kbList[0].name);
+        }
+      } catch (error) {
+        console.error('Failed to load knowledge bases:', error);
+      } finally {
+        setIsLoading(false);
       }
-    } catch (error) {
-      console.error('Failed to load knowledge bases:', error);
-    }
-  };
+    };
+    
+    loadData();
+  }, [router.isReady, router.query.kb]);
 
   const handleKBChange = (event) => {
     const newKB = event.target.value;
@@ -132,7 +138,7 @@ export default function UploadPage() {
             </Breadcrumbs>
 
             {/* 知识库选择器 */}
-            {knowledgeBases.length > 0 && (
+            {!isLoading && knowledgeBases.length > 0 && (
               <FormControl
                 size="small"
                 sx={{
@@ -193,7 +199,13 @@ export default function UploadPage() {
             }}
           >
             <CardContent sx={{ p: 4 }}>
-              {selectedKB ? (
+              {isLoading ? (
+                <Box sx={{ textAlign: 'center', py: 8 }}>
+                  <Typography sx={{ color: designPalette.text.secondary }}>
+                    加载中...
+                  </Typography>
+                </Box>
+              ) : selectedKB ? (
                 <DropzoneUpload
                   knowledgeBase={selectedKB}
                   onUploadComplete={handleUploadComplete}

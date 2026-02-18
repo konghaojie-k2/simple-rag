@@ -88,6 +88,50 @@ class RAGResponse:
 
 
 @dataclass
+class PageIndexConfig:
+    """PageIndex 配置类（推理检索引擎）"""
+    enabled: bool = True
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    model: str = "gpt-4o"
+    
+    # PageIndex 处理参数
+    max_pages_per_node: int = 10
+    max_tokens_per_node: int = 20000
+    toc_check_pages: int = 20
+    add_node_summary: bool = True
+    add_doc_description: bool = True
+
+
+@dataclass
+class IndexType:
+    """索引类型枚举"""
+    VECTOR = "vector"
+    PAGEINDEX = "pageindex"
+    HYBRID = "hybrid"
+
+
+@dataclass
+class DocumentAnalysis:
+    """文档分析结果"""
+    page_count: int = 0
+    has_toc: bool = False
+    has_chapters: bool = False
+    text_density: float = 0.0
+    recommended_index: str = IndexType.VECTOR
+    pageindex_score: float = 0.0
+
+
+@dataclass
+class QueryAnalysis:
+    """查询分析结果"""
+    query_type: str = "simple"  # simple, complex_reasoning, hybrid
+    complexity_score: float = 0.0
+    recommended_engine: str = IndexType.VECTOR
+    patterns_matched: List[str] = field(default_factory=list)
+
+
+@dataclass
 class ProcessingProgress:
     """处理进度数据模型"""
     task_id: str

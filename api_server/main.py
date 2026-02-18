@@ -1,13 +1,15 @@
 """
 知识管理API服务器 - 基于SQLite的RAG系统
+支持向量检索和 PageIndex 推理检索双引擎
 """
 
 import os
+import re
 import asyncio
 import uuid
 import time
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 from datetime import datetime
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, BackgroundTasks, Query, Depends, Form, Request
@@ -19,36 +21,32 @@ import uvicorn
 from dotenv import load_dotenv
 import sys
 
-# 确保项目根目录在模块搜索路径中
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# 导入RAG Core SDK
-from rag_core import RAGConfig, Document
+from rag_core import RAGConfig, Document, PageIndexConfig, IndexType
 from rag_core.config.sqlite_config import SQLiteConfig
 from rag_core.pipeline.sqlite_rag import SQLiteVecRAG
+from rag_core.pipeline.pageindex_rag import PageIndexRAG
+from rag_core.router import UploadRouter, QueryRouter
 from rag_core.utils.logger import setup_logger
 
-# 加载环境变量
 load_dotenv()
 
-# 设置日志
 logger = setup_logger(
     log_level=os.getenv("LOG_LEVEL", "INFO"),
     log_file="logs/api_server.log"
 )
 
-# 创建FastAPI应用
 app = FastAPI(
     title="知识管理API",
-    description="基于SQLite sqlite-vec的知识管理和RAG系统API",
-    version="1.0.0",
+    description="基于SQLite的知识管理和RAG系统API，支持向量检索和 PageIndex 推理检索",
+    version="2.0.0",
     docs_url="/docs",
     redoc_url="/redoc"
 )
 
-# 添加CORS中间件
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -57,11 +55,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 全局变量
 rag_instance = None
 progress_storage: Dict[str, Dict[str, Any]] = {}
-# 知识库实例缓存（SQLiteVecRAG）
 rag_instances_cache: Dict[str, SQLiteVecRAG] = {}
+pageindex_instances_cache: Dict[str, PageIndexRAG] = {}
+query_router_cache: Dict[str, QueryRouter] = {}
+
+PAGEINDEX_ENABLED = os.getenv("PAGEINDEX_ENABLED", "true").lower() == "true"
 
 
 # Pydantic模型定义
@@ -226,32 +226,99 @@ def get_sqlite_config() -> SQLiteConfig:
     return SQLiteConfig.from_env(os.environ)
 
 
+def get_pageindex_config() -> PageIndexConfig:
+    """从环境变量创建 PageIndex 配置"""
+    return PageIndexConfig(
+        enabled=PAGEINDEX_ENABLED,
+        openai_api_key=os.getenv("PAGEINDEX_OPENAI_API_KEY", os.getenv("OPENAI_API_KEY", "")),
+        openai_base_url=os.getenv("PAGEINDEX_OPENAI_BASE_URL", os.getenv("OPENAI_API_BASE", "https://api.openai.com/v1")),
+        model=os.getenv("PAGEINDEX_MODEL", "gpt-4o"),
+        max_pages_per_node=int(os.getenv("PAGEINDEX_MAX_PAGES_PER_NODE", "10")),
+        max_tokens_per_node=int(os.getenv("PAGEINDEX_MAX_TOKENS_PER_NODE", "20000")),
+    )
+
+
 def get_rag_instance(knowledge_base: str = "default") -> SQLiteVecRAG:
-    """获取RAG实例（支持多知识库，带缓存）"""
+    """获取向量检索 RAG 实例（支持多知识库，带缓存）"""
     global rag_instances_cache
 
-    # 检查缓存中是否已有该知识库的实例
     if knowledge_base in rag_instances_cache:
-        logger.info(f"使用缓存的RAG实例 - 知识库: {knowledge_base}")
+        logger.info(f"使用缓存的向量 RAG 实例 - 知识库: {knowledge_base}")
         return rag_instances_cache[knowledge_base]
 
     config = get_rag_config()
 
     try:
-        # 使用SQLite模式
         sqlite_config = get_sqlite_config()
         sqlite_config.collection_name = knowledge_base
         sqlite_config.knowledge_base_name = knowledge_base
 
         instance = SQLiteVecRAG(config, sqlite_config)
-        logger.info(f"创建并缓存新的SQLite RAG实例 - 知识库: {knowledge_base}")
+        logger.info(f"创建并缓存新的向量 RAG 实例 - 知识库: {knowledge_base}")
 
         rag_instances_cache[knowledge_base] = instance
         return instance
 
     except Exception as e:
-        logger.error(f"创建RAG实例失败 - 知识库: {knowledge_base}, 错误: {str(e)}")
+        logger.error(f"创建向量 RAG 实例失败 - 知识库: {knowledge_base}, 错误: {str(e)}")
         raise
+
+
+def get_pageindex_instance(knowledge_base: str = "default") -> Optional[PageIndexRAG]:
+    """获取 PageIndex RAG 实例（支持多知识库，带缓存）"""
+    global pageindex_instances_cache
+
+    if not PAGEINDEX_ENABLED:
+        return None
+
+    if knowledge_base in pageindex_instances_cache:
+        logger.info(f"使用缓存的 PageIndex 实例 - 知识库: {knowledge_base}")
+        return pageindex_instances_cache[knowledge_base]
+
+    try:
+        pageindex_config = get_pageindex_config()
+        sqlite_config = get_sqlite_config()
+        sqlite_config.collection_name = knowledge_base
+        sqlite_config.knowledge_base_name = knowledge_base
+
+        instance = PageIndexRAG(pageindex_config, sqlite_config)
+        logger.info(f"创建并缓存新的 PageIndex 实例 - 知识库: {knowledge_base}")
+
+        pageindex_instances_cache[knowledge_base] = instance
+        return instance
+
+    except Exception as e:
+        logger.error(f"创建 PageIndex 实例失败 - 知识库: {knowledge_base}, 错误: {str(e)}")
+        return None
+
+
+def get_query_router(knowledge_base: str = "default") -> QueryRouter:
+    """获取查询路由器实例（带缓存）"""
+    global query_router_cache
+
+    if knowledge_base in query_router_cache:
+        vector_rag = get_rag_instance(knowledge_base)
+        pageindex_rag = get_pageindex_instance(knowledge_base)
+        query_router_cache[knowledge_base].update_rag_instances(vector_rag, pageindex_rag)
+        return query_router_cache[knowledge_base]
+
+    vector_rag = get_rag_instance(knowledge_base)
+    pageindex_rag = get_pageindex_instance(knowledge_base)
+
+    router = QueryRouter(
+        vector_rag=vector_rag,
+        pageindex_rag=pageindex_rag,
+        pageindex_enabled=PAGEINDEX_ENABLED
+    )
+
+    query_router_cache[knowledge_base] = router
+    logger.info(f"创建查询路由器 - 知识库: {knowledge_base}")
+    return router
+
+
+def get_upload_router() -> UploadRouter:
+    """获取上传路由器实例"""
+    return UploadRouter(pageindex_enabled=PAGEINDEX_ENABLED)
 
 
 def update_task_progress(task_id: str, status: str, progress: float, message: str,
@@ -278,34 +345,83 @@ def update_task_progress(task_id: str, status: str, progress: float, message: st
 # 异步任务处理函数
 
 async def process_file_for_chunks(task_id: str, file_content: bytes, filename: str, knowledge_base: str):
-    """异步处理文件分块（只分块处理，不保存原始文件）"""
+    """异步处理文件分块（智能路由选择索引方式）"""
     try:
-        update_task_progress(task_id, "processing", 0.1, "开始处理文件...")
+        logger.info(f"[TASK:{task_id}] Starting file processing | KB: {knowledge_base} | File: {filename} | Size: {len(file_content)} bytes")
+        update_task_progress(task_id, "processing", 0.1, "开始分析文档...")
+
+        upload_router = get_upload_router()
+        index_type, analysis = upload_router.analyze_and_route(file_content, filename)
+
+        logger.info(
+            f"[TASK:{task_id}] Analysis complete | File: {filename} | "
+            f"Pages: {analysis.page_count} | TOC: {analysis.has_toc} | "
+            f"Chapters: {analysis.has_chapters} | Score: {analysis.pageindex_score:.2f} | "
+            f"Selected: {index_type.upper()}"
+        )
+
+        if index_type == IndexType.PAGEINDEX:
+            logger.info(f"[TASK:{task_id}] Using PageIndex for: {filename}")
+            update_task_progress(task_id, "processing", 0.3, "使用 PageIndex 推理索引处理...")
+
+            pageindex_rag = get_pageindex_instance(knowledge_base)
+            if pageindex_rag:
+                logger.info(f"[TASK:{task_id}] PageIndex instance ready, processing document...")
+                doc_id = pageindex_rag.process_document(file_content, filename)
+
+                if doc_id:
+                    doc_count = pageindex_rag.get_document_count()
+                    logger.info(f"[TASK:{task_id}] PageIndex processing complete | DocID: {doc_id} | Total docs: {doc_count}")
+                    update_task_progress(
+                        task_id, "completed", 1.0, "PageIndex 处理完成",
+                        result={
+                            "filename": filename,
+                            "knowledge_base": knowledge_base,
+                            "doc_id": doc_id,
+                            "doc_count": doc_count,
+                            "index_type": "pageindex",
+                            "analysis": {
+                                "page_count": analysis.page_count,
+                                "has_toc": analysis.has_toc,
+                                "pageindex_score": analysis.pageindex_score
+                            }
+                        }
+                    )
+                    return
+                else:
+                    logger.warning(f"[TASK:{task_id}] PageIndex processing failed, falling back to Vector")
+                    update_task_progress(task_id, "processing", 0.5, "PageIndex 失败，切换到向量检索...")
+
+        logger.info(f"[TASK:{task_id}] Using Vector indexing for: {filename}")
+        update_task_progress(task_id, "processing", 0.5, "使用向量索引处理...")
 
         rag = get_rag_instance(knowledge_base)
-
-        update_task_progress(task_id, "processing", 0.3, "解析文件内容并分块...")
-
-        # 只分块，不保存原始文件
         success = rag.add_chunks_only(file_content, filename)
-        
+
         if success:
             chunk_count = rag.get_chunk_count()
+            logger.info(f"[TASK:{task_id}] Vector indexing complete | Chunks: {chunk_count}")
             update_task_progress(
-                task_id, "completed", 1.0, "文件分块处理完成",
+                task_id, "completed", 1.0, "向量索引处理完成",
                 result={
                     "filename": filename,
                     "knowledge_base": knowledge_base,
                     "chunk_count": chunk_count,
-                    "processing_type": "chunks_only"
+                    "index_type": "vector",
+                    "analysis": {
+                        "page_count": analysis.page_count,
+                        "has_toc": analysis.has_toc,
+                        "pageindex_score": analysis.pageindex_score
+                    }
                 }
             )
         else:
-            update_task_progress(task_id, "failed", 1.0, "文件分块处理失败", error="处理过程中发生错误")
-    
+            logger.error(f"[TASK:{task_id}] Vector indexing failed")
+            update_task_progress(task_id, "failed", 1.0, "文件处理失败", error="处理过程中发生错误")
+
     except Exception as e:
-        logger.error(f"文件处理失败: {str(e)}")
-        update_task_progress(task_id, "failed", 1.0, "文件分块处理失败", error=str(e))
+        logger.error(f"[TASK:{task_id}] File processing failed: {str(e)}")
+        update_task_progress(task_id, "failed", 1.0, "文件处理失败", error=str(e))
 
 
 async def process_file_upload(task_id: str, file_content: bytes, filename: str, knowledge_base: str):
@@ -374,33 +490,50 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    """三层架构健康检查"""
+    """系统健康检查（包含双引擎状态）"""
     try:
         rag = get_rag_instance()
-
-        # 获取当前知识库的分块统计
         chunk_count = rag.get_chunk_count()
-
-        # 获取文件列表
         files_info = rag.get_files_info()
         total_files = len(files_info)
-
-        # 获取任务统计（从内存）
         total_tasks = len(progress_storage)
 
-        # 知识库信息从配置获取
+        pageindex_doc_count = 0
+        pageindex_status = "disabled"
+        
+        if PAGEINDEX_ENABLED:
+            try:
+                pageindex_rag = get_pageindex_instance()
+                if pageindex_rag:
+                    pageindex_doc_count = pageindex_rag.get_document_count()
+                    pageindex_status = "enabled"
+            except Exception as e:
+                pageindex_status = f"error: {str(e)}"
+
         kb_stats = [{
             "name": rag.sqlite_config.collection_name,
             "description": f"知识库 {rag.sqlite_config.collection_name}",
             "file_count": total_files,
             "chunk_count": chunk_count,
+            "pageindex_docs": pageindex_doc_count,
             "created_at": datetime.now().isoformat()
         }]
 
         return {
             "status": "healthy",
-            "mode": "SQLite",
+            "mode": "SQLite + PageIndex",
+            "version": "2.0.0",
             "timestamp": datetime.now().isoformat(),
+            "engines": {
+                "vector": {
+                    "status": "enabled",
+                    "chunk_count": chunk_count
+                },
+                "pageindex": {
+                    "status": pageindex_status,
+                    "doc_count": pageindex_doc_count
+                }
+            },
             "system_stats": {
                 "knowledge_bases": {
                     "total": 1,
@@ -412,6 +545,9 @@ async def health_check():
                 "chunks": {
                     "total": chunk_count
                 },
+                "pageindex_documents": {
+                    "total": pageindex_doc_count
+                },
                 "tasks": {
                     "total": total_tasks
                 }
@@ -420,6 +556,7 @@ async def health_check():
                 "knowledge_bases_count": 1,
                 "files_count": total_files,
                 "chunks_count": chunk_count,
+                "pageindex_docs_count": pageindex_doc_count,
                 "tasks_count": total_tasks
             }
         }
@@ -432,23 +569,43 @@ async def health_check():
 
 @app.get("/api/v1/knowledge-bases", response_model=List[KnowledgeBase])
 async def list_knowledge_bases():
-    """获取知识库列表"""
+    """获取所有知识库列表"""
     try:
-        rag = get_rag_instance()
-
-        # 返回当前知识库
-        files_info = rag.get_files_info()
-        chunk_count = rag.get_chunk_count()
-
-        kb = KnowledgeBase(
-            name=rag.sqlite_config.collection_name,
-            description=f"知识库 {rag.sqlite_config.collection_name}",
-            file_count=len(files_info),
-            chunk_count=chunk_count,
-            created_at=datetime.now(),
-            updated_at=datetime.now()
-        )
-        return [kb]
+        sqlite_config = get_sqlite_config()
+        
+        import sqlite3
+        conn = sqlite3.connect(sqlite_config.db_path)
+        cursor = conn.cursor()
+        
+        # 获取所有表名
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'kb_%'")
+        tables = cursor.fetchall()
+        conn.close()
+        
+        # 解析知识库名称
+        knowledge_bases = []
+        for (table_name,) in tables:
+            kb_name = table_name.replace('kb_', '')
+            
+            # 获取该知识库的统计信息
+            try:
+                rag = get_rag_instance(kb_name)
+                files_info = rag.get_files_info()
+                chunk_count = rag.get_chunk_count()
+                
+                kb = KnowledgeBase(
+                    name=kb_name,
+                    description=f"知识库 {kb_name}",
+                    file_count=len(files_info),
+                    chunk_count=chunk_count,
+                    created_at=datetime.now(),
+                    updated_at=datetime.now()
+                )
+                knowledge_bases.append(kb)
+            except Exception as e:
+                logger.warning(f"获取知识库 '{kb_name}' 信息失败: {str(e)}")
+        
+        return knowledge_bases
     except Exception as e:
         logger.error(f"获取知识库列表失败: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -486,12 +643,18 @@ async def get_knowledge_base_info(kb_name: str):
 async def create_knowledge_base(
     request: CreateKnowledgeBaseRequest
 ):
-    """创建新知识库"""
+    """Create a new knowledge base"""
     try:
         name = request.name
+
+        if not re.match(r'^[a-zA-Z0-9_]+$', name):
+            raise HTTPException(
+                status_code=400, 
+                detail="Knowledge base name can only contain letters, numbers, and underscores"
+            )
+
         description = request.description or ""
 
-        # 创建新的 RAG 实例（知识库通过 collection_name 区分）
         sqlite_config = get_sqlite_config()
         sqlite_config.collection_name = name
         sqlite_config.knowledge_base_name = name
@@ -500,18 +663,24 @@ async def create_knowledge_base(
         rag = SQLiteVecRAG(config, sqlite_config)
         rag_instances_cache[name] = rag
 
-        logger.info(f"知识库 '{name}' 创建成功")
-        return {"message": f"知识库 '{name}' 创建成功", "data": {"name": name, "description": description}}
+        pageindex_rag = get_pageindex_instance(name)
+        if pageindex_rag:
+            logger.info(f"PageIndex instance created for knowledge base: {name}")
+
+        logger.info(f"Knowledge base '{name}' created successfully")
+        return {"message": f"Knowledge base '{name}' created", "data": {"name": name, "description": description}}
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"创建知识库失败: {str(e)}")
+        logger.error(f"Failed to create knowledge base: {str(e)}")
         if "duplicate key value" in str(e) or "UNIQUE constraint" in str(e):
-            raise HTTPException(status_code=400, detail="知识库名称已存在")
+            raise HTTPException(status_code=400, detail="Knowledge base name already exists")
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.delete("/api/v1/knowledge-bases/{kb_name}")
 async def delete_knowledge_base(kb_name: str):
-    """删除整个知识库（包括所有文件和分块）"""
+    """删除整个知识库（包括所有文件、分块和 PageIndex 数据）"""
     try:
         rag = get_rag_instance(kb_name)
 
@@ -519,13 +688,25 @@ async def delete_knowledge_base(kb_name: str):
         if rag.sqlite_config.collection_name != kb_name:
             raise HTTPException(status_code=404, detail="知识库不存在")
 
-        # 删除该知识库下的所有内容
+        # 1. 删除向量检索相关内容
         result = rag.clear_knowledge_base(kb_name)
+
+        # 2. 删除 PageIndex 相关内容
+        pageindex_rag = get_pageindex_instance(kb_name)
+        if pageindex_rag:
+            pageindex_rag.clear_all()
+            logger.info(f"PageIndex data cleared for knowledge base: {kb_name}")
 
         if result:
             # 从缓存中移除
             if kb_name in rag_instances_cache:
                 del rag_instances_cache[kb_name]
+            if kb_name in pageindex_instances_cache:
+                del pageindex_instances_cache[kb_name]
+            if kb_name in query_router_cache:
+                del query_router_cache[kb_name]
+            
+            logger.info(f"Knowledge base '{kb_name}' deleted successfully")
             return {"message": f"知识库 '{kb_name}' 及其所有内容已删除"}
         else:
             raise HTTPException(status_code=500, detail="删除知识库失败")
@@ -957,7 +1138,11 @@ async def get_file_chunks(file_id: str, knowledge_base: str = Query("default", d
 @app.post("/api/v1/query", response_model=QueryResponse)
 async def query_knowledge_base(request: QueryRequest):
     """
-    查询知识库（支持单知识库和跨知识库查询）
+    查询知识库（智能路由选择检索引擎）
+
+    系统会自动分析查询特征，选择最佳检索引擎：
+    - 向量检索：适合简单查询、快速匹配
+    - PageIndex：适合复杂推理、结构化文档
 
     **使用方式：**
 
@@ -976,30 +1161,15 @@ async def query_knowledge_base(request: QueryRequest):
          "knowledge_base": "all"
        }
        ```
-
-    3. **指定特定知识库**：
-       ```json
-       {
-         "question": "什么是机器学习？",
-         "knowledge_base": "tech_docs"
-       }
-       ```
-
-    **参数说明：**
-    - `knowledge_base`:
-      - 指定具体名称：在该知识库中查询
-      - 设为 "all"：跨所有知识库查询
-      - 不指定：默认使用 "default" 知识库
     """
     try:
         start_time = time.time()
 
-        # 判断是单知识库查询还是跨知识库查询
         if request.knowledge_base and request.knowledge_base != "all":
-            # 单知识库查询
-            rag = get_rag_instance(request.knowledge_base)
+            query_router = get_query_router(request.knowledge_base)
+            available_engines = query_router.get_available_engines()
 
-            if rag.get_chunk_count() == 0:
+            if not available_engines:
                 return QueryResponse(
                     answer=f"知识库 '{request.knowledge_base}' 为空，请先上传文档。",
                     sources=[],
@@ -1008,9 +1178,19 @@ async def query_knowledge_base(request: QueryRequest):
                     knowledge_base=request.knowledge_base
                 )
 
-            # 在指定知识库中查询
-            response = rag.query(request.question)
-            logger.info(f"在知识库 '{request.knowledge_base}' 中查询完成: {request.question[:50]}...")
+            response, engine_used, routing_info = query_router.route_and_query(
+                request.question, 
+                request.top_k or 5
+            )
+
+            logger.info(
+                f"[QUERY] Complete | KB: {request.knowledge_base} | "
+                f"Engine: {engine_used.upper()} | "
+                f"Type: {routing_info.get('query_type', 'unknown')} | "
+                f"Score: {routing_info.get('complexity_score', 0)} | "
+                f"Patterns: {routing_info.get('patterns_matched', [])} | "
+                f"Q: {request.question[:50]}..."
+            )
 
             return QueryResponse(
                 answer=response.answer,
@@ -1021,10 +1201,7 @@ async def query_knowledge_base(request: QueryRequest):
             )
 
         else:
-            # 跨所有知识库查询
             rag_default = get_rag_instance()
-
-            # 获取所有知识库（SQLite模式下多知识库通过不同实例实现）
             knowledge_bases = [rag_default.sqlite_config.collection_name]
 
             if not knowledge_bases:
@@ -1036,21 +1213,17 @@ async def query_knowledge_base(request: QueryRequest):
                     knowledge_base="all"
                 )
 
-            # 在所有知识库中搜索相关文档
             all_sources = []
             for kb_name in knowledge_bases:
                 try:
-                    rag = get_rag_instance(kb_name)
-                    if rag.get_chunk_count() > 0 and rag.vector_store:
-                        # 使用相似度搜索获取相关文档
-                        docs = rag.vector_store.similarity_search(
-                            request.question,
-                            k=request.top_k or 3
-                        )
-                        for doc in docs:
-                            # 添加知识库来源信息
-                            doc.metadata["knowledge_base"] = kb_name
-                            all_sources.append(doc)
+                    query_router = get_query_router(kb_name)
+                    response, engine = query_router.route_and_query(request.question, request.top_k or 3)
+                    
+                    for source in response.sources:
+                        source["knowledge_base"] = kb_name
+                        source["engine"] = engine
+                        all_sources.append(source)
+                        
                 except Exception as e:
                     logger.warning(f"从知识库 '{kb_name}' 检索失败: {str(e)}")
 
@@ -1063,17 +1236,13 @@ async def query_knowledge_base(request: QueryRequest):
                     knowledge_base="all"
                 )
 
-            # 使用第一个非空知识库的RAG实例生成答案
-            # （因为LLM模型是共享的，可以用任何实例）
             rag = get_rag_instance(knowledge_bases[0])
 
-            # 构建上下文
             context = "\n\n".join([
-                f"[来自知识库: {doc.metadata.get('knowledge_base', 'unknown')}]\n{doc.page_content}"
-                for doc in all_sources[:10]  # 最多使用10个文档
+                f"[来自: {s.get('knowledge_base', 'unknown')}]\n{s.get('content', '')}"
+                for s in all_sources[:10]
             ])
 
-            # 生成答案
             prompt = f"""基于以下来自不同知识库的信息，回答用户的问题。
 
 上下文信息：
@@ -1081,26 +1250,16 @@ async def query_knowledge_base(request: QueryRequest):
 
 用户问题：{request.question}
 
-请提供详细的答案，并在答案中标注信息来自哪个知识库："""
+请提供详细的答案："""
 
             answer = rag.chat_model.invoke(prompt).content
 
-            # 处理源文档信息
-            sources = []
-            for doc in all_sources[:5]:  # 返回前5个源文档
-                source_info = {
-                    "content": doc.page_content[:200] + "..." if len(doc.page_content) > 200 else doc.page_content,
-                    "metadata": doc.metadata,
-                    "knowledge_base": doc.metadata.get("knowledge_base", "unknown")
-                }
-                sources.append(source_info)
-
             processing_time = time.time() - start_time
-            logger.info(f"跨知识库查询完成，搜索了 {len(knowledge_bases)} 个知识库: {request.question[:50]}...")
+            logger.info(f"跨知识库查询完成，搜索了 {len(knowledge_bases)} 个知识库")
 
             return QueryResponse(
                 answer=answer,
-                sources=sources,
+                sources=all_sources[:5],
                 query=request.question,
                 processing_time=processing_time,
                 knowledge_base="all"

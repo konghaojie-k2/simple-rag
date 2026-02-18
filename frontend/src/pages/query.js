@@ -27,43 +27,46 @@ import { getKnowledgeBases } from '../services/api';
 
 export default function QueryPage() {
   const router = useRouter();
-  const { kb: kbName } = router.query;
-
+  
   const [knowledgeBases, setKnowledgeBases] = useState([]);
-  const [selectedKB, setSelectedKB] = useState(kbName || '');
+  const [selectedKB, setSelectedKB] = useState('');
   const [messages, setMessages] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [notification, setNotification] = useState({
     open: false,
     message: '',
     severity: 'success',
   });
-  const [loading, setLoading] = useState(true);
 
+  // 等待路由准备好并加载数据
   useEffect(() => {
-    loadKnowledgeBases();
-  }, []);
-
-  useEffect(() => {
-    if (kbName) {
-      setSelectedKB(kbName);
-    }
-  }, [kbName]);
-
-  const loadKnowledgeBases = async () => {
-    setLoading(true);
-    try {
-      const data = await getKnowledgeBases();
-      setKnowledgeBases(data.knowledge_bases || data || []);
-      if (!kbName && data.length > 0) {
-        setSelectedKB(data[0]?.name || data.knowledge_bases?.[0]?.name || '');
+    if (!router.isReady) return;
+    
+    const loadData = async () => {
+      setIsLoading(true);
+      try {
+        const data = await getKnowledgeBases();
+        const kbList = data.knowledge_bases || data || [];
+        setKnowledgeBases(kbList);
+        
+        // 优先使用 URL 参数中的知识库
+        const urlKB = router.query.kb;
+        if (urlKB && kbList.some(kb => kb.name === urlKB)) {
+          setSelectedKB(urlKB);
+        } else if (kbList.length > 0) {
+          // 否则默认选择第一个
+          setSelectedKB(kbList[0].name);
+        }
+      } catch (error) {
+        console.error('Failed to load knowledge bases:', error);
+        showNotification('加载知识库列表失败', 'error');
+      } finally {
+        setIsLoading(false);
       }
-    } catch (error) {
-      console.error('Failed to load knowledge bases:', error);
-      showNotification('加载知识库列表失败', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
+    };
+    
+    loadData();
+  }, [router.isReady, router.query.kb]);
 
   const handleKBChange = (event) => {
     const newKB = event.target.value;
@@ -127,7 +130,7 @@ export default function QueryPage() {
             </Breadcrumbs>
 
             {/* 知识库选择器 */}
-            {knowledgeBases.length > 0 && (
+            {!isLoading && knowledgeBases.length > 0 && (
               <FormControl
                 size="small"
                 sx={{
@@ -142,7 +145,6 @@ export default function QueryPage() {
                   value={selectedKB}
                   onChange={handleKBChange}
                   label="选择知识库"
-                  disabled={loading}
                 >
                   {knowledgeBases.map((kb) => (
                     <MenuItem key={kb.name} value={kb.name}>
@@ -158,7 +160,7 @@ export default function QueryPage() {
 
       {/* 主内容区 */}
       <Container maxWidth="xl" sx={{ py: 4 }}>
-        {loading ? (
+        {isLoading ? (
           <Box sx={{ textAlign: 'center', py: 8 }}>
             <Typography sx={{ color: designPalette.text.secondary }}>
               加载中...

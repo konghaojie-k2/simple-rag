@@ -1025,39 +1025,36 @@ class SQLiteVecRAG:
                 cursor.execute(f"SELECT storage_path FROM {files_table}")
                 file_paths = [row[0] for row in cursor.fetchall() if row[0]]
 
-                # 2. 清空向量表（包括SQLite-vec创建的子表）
-                # SQLite-vec会创建以下子表：vec_{kb_name}_vec, vec_{kb_name}_vec_chunks等
-                try:
-                    cursor.execute(f"DELETE FROM {vec_table}")
-                except Exception:
-                    pass
-
-                # 尝试删除向量子表（如果存在）
+                # 2. 删除向量表（包括SQLite-vec创建的子表）
                 vec_subtables = [
-                    f"{vec_table}_vec",
+                    f"{vec_table}_vec_vector_chunks00",
                     f"{vec_table}_vec_chunks",
                     f"{vec_table}_vec_rowids",
                     f"{vec_table}_vec_info",
-                    f"{vec_table}_vec_vector_chunks00"
+                    f"{vec_table}_vec",
+                    vec_table
                 ]
                 for subtable in vec_subtables:
                     try:
-                        cursor.execute(f"DELETE FROM {subtable}")
+                        cursor.execute(f"DROP TABLE IF EXISTS {subtable}")
                     except Exception:
                         pass
 
-                # 3. 清空元数据表
-                cursor.execute(f"DELETE FROM {metadata_table}")
+                # 3. 删除元数据表
+                cursor.execute(f"DROP TABLE IF EXISTS {metadata_table}")
 
-                # 4. 清空文件表
-                cursor.execute(f"DELETE FROM {files_table}")
+                # 4. 删除文件表
+                cursor.execute(f"DROP TABLE IF EXISTS {files_table}")
 
-                # 5. 删除知识库记录
-                cursor.execute(f"DELETE FROM {table_name} WHERE name = ?", (kb_name,))
+                # 5. 删除知识库表
+                cursor.execute(f"DROP TABLE IF EXISTS {table_name}")
 
-                # 重置自增序列
-                cursor.execute(f"DELETE FROM sqlite_sequence WHERE name IN (?, ?, ?, ?)",
-                             (vec_table, metadata_table, files_table, table_name))
+                # 6. 清理sqlite_sequence
+                try:
+                    cursor.execute(f"DELETE FROM sqlite_sequence WHERE name IN (?, ?, ?, ?)",
+                                 (vec_table, metadata_table, files_table, table_name))
+                except Exception:
+                    pass
 
                 conn.commit()
 

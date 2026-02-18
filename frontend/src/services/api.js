@@ -28,7 +28,12 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     console.error('API Error:', error);
-    return Promise.reject(error);
+    // 提取后端返回的错误消息
+    const message = error.response?.data?.detail || error.message || 'Unknown error';
+    const enhancedError = new Error(message);
+    enhancedError.status = error.response?.status;
+    enhancedError.originalError = error;
+    return Promise.reject(enhancedError);
   }
 );
 

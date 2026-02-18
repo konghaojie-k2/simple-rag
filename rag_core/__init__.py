@@ -6,6 +6,7 @@ RAG Core SDK - 核心RAG功能库
 - 标准化的文档处理和向量化
 - 灵活的检索和生成流水线
 - 完整的类型提示和错误处理
+- 智能路由：自动选择向量检索或 PageIndex 推理检索
 
 使用示例：
     from rag_core import SimpleRAG, RAGConfig
@@ -26,9 +27,19 @@ RAG Core SDK - 核心RAG功能库
     print(response.answer)
 """
 
-from .config.models import RAGConfig, RAGResponse, Document
+from .config.models import (
+    RAGConfig, RAGResponse, Document, 
+    PageIndexConfig, IndexType, DocumentAnalysis, QueryAnalysis
+)
 from .pipeline.sqlite_rag import SQLiteVecRAG
+from .pipeline.pageindex_rag import PageIndexRAG
 from .config.sqlite_config import SQLiteConfig
+from .router import UploadRouter, QueryRouter
 
-__version__ = "0.1.0"
-__all__ = ["RAGConfig", "RAGResponse", "Document", "SQLiteVecRAG", "SQLiteConfig"]
+__version__ = "0.2.0"
+__all__ = [
+    "RAGConfig", "RAGResponse", "Document", 
+    "PageIndexConfig", "IndexType", "DocumentAnalysis", "QueryAnalysis",
+    "SQLiteVecRAG", "PageIndexRAG", "SQLiteConfig",
+    "UploadRouter", "QueryRouter"
+]
